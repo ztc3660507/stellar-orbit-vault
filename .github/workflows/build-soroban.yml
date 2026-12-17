@@ -1,0 +1,40 @@
+name: Build Soroban
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts/orbit-vault
+    env:
+      RUST_MIN_STACK: '8388608'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - name: Install Stellar CLI 30.1.0
+        run: |
+          curl -fsSL --retry 3 https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz -o /tmp/stellar.tgz
+          echo "3b63e324c205273d06bced9a629b8b797b39bd160c75badfc261cebf0fcba67b  /tmp/stellar.tgz" | sha256sum -c -
+          mkdir /tmp/stellar-cli
+          tar -xzf /tmp/stellar.tgz -C /tmp/stellar-cli
+          install -m 755 "$(find /tmp/stellar-cli -type f -name stellar -print -quit)" "$HOME/.cargo/bin/stellar"
+          stellar version
+      - run: cargo test --locked
+      - run: stellar contract build --locked --optimize
+      - name: Measure artifact
+        run: |
+          wasm=target/wasm32v1-none/release/orbit_vault.wasm
+          sha256sum "$wasm"
+          wc -c "$wasm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-vault-wasm
+          path: contracts/orbit-vault/target/wasm32v1-none/release/orbit_vault.wasm
+          if-no-files-found: error
