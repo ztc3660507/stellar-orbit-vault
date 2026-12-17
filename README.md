@@ -4,7 +4,7 @@
 
 A treasury for agents that pay per API request. The owner and a post-quantum guardian set limits together. The agent signs individual payments with a scoped P-256 session key. The guardian can freeze an agent alone.
 
-[Open the Testnet contract](https://stellar.expert/explorer/testnet/contract/CASTDISMGRN2SKUAAE7Y6DGQ6MD65QDKZMKZN6XRN353YXQ4AFCPXN5Z) · [Public proof](web/src/data/testnet-deployment.json) · [Deployed WASM](artifacts/orbit_vault.wasm)
+[Live Testnet App](https://ztc3660507.github.io/stellar-orbit-vault/) · [Open the Testnet contract](https://stellar.expert/explorer/testnet/contract/CASTDISMGRN2SKUAAE7Y6DGQ6MD65QDKZMKZN6XRN353YXQ4AFCPXN5Z) · [Green Soroban CI](https://github.com/ztc3660507/stellar-orbit-vault/actions/runs/49965674750) · [Public proof](web/src/data/testnet-deployment.json) · [Deployed WASM](artifacts/orbit_vault.wasm)
 
 ## Judge quickstart
 
