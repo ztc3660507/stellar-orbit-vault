@@ -1,20 +1,21 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ChevronDown,
   Play,
   ShieldCheck,
   KeyRound,
-  SquareTerminal,
+  Terminal,
   CircleCheck,
   CircleAlert,
-  Fingerprint,
   RotateCcw,
-  Satellite,
-  Send,
   ShieldX,
+  UserRound,
+  Radio,
+  ArrowUpRight,
 } from 'lucide-react'
 import { Address } from '@stellar/stellar-sdk'
 import {
+  context,
   freezePayload,
   hashText,
   hex,
@@ -38,67 +39,172 @@ import {
   u64,
   request,
 } from './lib/stellar-rpc'
-import { errors, policyCode, stroops } from './lib/policy'
+import { errors, policyCode, stroops, xlm } from './lib/policy'
 import { id, proof, fmt, short, type Data } from './model'
-import { Lattice } from './Orbit'
 
-const Surface = memo(Lattice)
 const scenarios = [
-  'Valid x402 API Micropayment',
-  'Attack: Over Per-Tx Cap',
-  'Attack: Replay Settled Receipt',
-  'Attack: Unauthorized Merchant',
-  'Attack: Frozen Agent',
+  'Valid x402 API micropayment',
+  'Attack · Over per-tx cap',
+  'Attack · Replay settled receipt',
+  'Attack · Unauthorized merchant',
+  'Attack · Frozen agent',
 ]
+const sample = proof.quotes[0]
+const recorded = proof.transactions.find((tx) => tx.hash === sample.response.transaction)!
+const path = sample.path
 const presets = (i: number) => ({
   amount: i === 1 ? '6.00' : '1.50',
   nonce: i === 2 ? '1' : '3',
   merchant: i === 3 ? proof.owner : PROVIDER,
 })
-const path = '/v1/market-oracle'
 type Verdict = {
   ok: boolean
   title: string
-  note: string
+  note?: string
   signature?: string
   cpu?: number | null
   memory?: number | null
   budget?: number | null
 }
-function Result({ result: r }: { result: Verdict }) {
-  const root = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    root.current?.scrollIntoView({ block: 'nearest' })
-  }, [r])
+type Trace = Verdict & {
+  source: 'Recorded receipt' | 'Live receipt' | 'Local simulation' | 'Live RPC'
+  ledger?: number
+  quote?: string
+  detail?: string
+}
+
+function quoteLabel(amount: bigint, nonce: bigint) {
+  return xlm(amount, 2) + ' XLM · nonce ' + nonce
+}
+
+// The initial trace is the signed, recorded exchange, independent of the editable local quote.
+function recordedTrace(): Trace {
+  const q = {
+    agentId: unhex(proof.agents[0].agentId),
+    merchant: sample.required.accepts[0].payTo,
+    amount: BigInt(sample.amount),
+    resourceHash: hashText(path),
+    nonce: BigInt(sample.nonce),
+    deadline: sample.deadline,
+  }
+  const msg = settlePayload(id, q)
+  const ok =
+    hex(sha256(msg)) === sample.receiptId &&
+    verifySession(unhex(sample.signature), msg, unhex(proof.agents[0].agent_pk))
+  return {
+    source: 'Recorded receipt',
+    ledger: recorded.ledger,
+    quote: quoteLabel(q.amount, q.nonce),
+    signature: ok ? sample.signature : undefined,
+    ok,
+    title: ok ? 'Confirmed · settle_x402' : 'Receipt verification failed',
+    cpu: recorded.cpu,
+    memory: recorded.memory,
+  }
+}
+const archived = recordedTrace()
+
+function Costs({ result }: { result: Verdict }) {
   return (
-    <div ref={root} role="status" className={'result ' + (r.ok ? 'pass' : 'fail')}>
-      <strong>
-        {r.ok ? <CircleCheck size={17} /> : <CircleAlert size={17} />}
-        {r.title}
-      </strong>
-      <p>{r.note}</p>
-      {r.cpu !== undefined && (
-        <div className="cost">
-          <span>
-            CPU instructions <b>{r.cpu == null ? 'N/A' : fmt(r.cpu)}</b>
-          </span>
-          <span>
-            Memory bytes <b>{r.memory == null ? 'N/A' : fmt(r.memory)}</b>
-          </span>
-          {r.budget != null && (
-            <span>
-              CPU budget <b>{fmt(r.budget)}</b>
-            </span>
-          )}
-        </div>
-      )}
-      {r.signature && (
-        <details>
-          <summary>View signature</summary>
-          <code>{r.signature}</code>
-        </details>
+    <div className="costs">
+      <span>
+        CPU instructions <b>{result.cpu == null ? 'N/A' : fmt(result.cpu)}</b>
+      </span>
+      <span>
+        Memory bytes <b>{result.memory == null ? 'N/A' : fmt(result.memory)}</b>
+      </span>
+      {result.budget != null && (
+        <span>
+          CPU budget <b>{fmt(result.budget)}</b>
+        </span>
       )}
     </div>
+  )
+}
+
+function Status({ result }: { result: Verdict }) {
+  return (
+    <span className={result.ok ? 'ok' : 'error'}>
+      {result.ok ? <CircleCheck size={14} /> : <CircleAlert size={14} />}
+      {result.title}
+    </span>
+  )
+}
+
+function Signature({ value }: { value: string }) {
+  return (
+    <details>
+      <summary>View signature</summary>
+      <code tabIndex={0}>{value}</code>
+    </details>
+  )
+}
+
+function TracePanel({ result: r, busy }: { result?: Trace; busy: boolean }) {
+  const root = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (r && r !== archived) root.current?.scrollIntoView({ block: 'nearest' })
+  }, [r])
+  const heading = (
+    <h3>
+      <Terminal size={17} />
+      Execution &amp; Host Trace
+    </h3>
+  )
+  if (!r)
+    return (
+      <section className="trace" role="status">
+        {heading}
+        <p>{busy ? 'Checking the request…' : 'Run the simulation to check this quote and its signature.'}</p>
+      </section>
+    )
+  const isReceipt = r.source === 'Recorded receipt' || r.source === 'Live receipt'
+  return (
+    <section ref={root} className="trace" aria-label="Execution and host trace" aria-busy={busy}>
+      <div className="trace-head">
+        {heading}
+        {isReceipt && r.ledger ? (
+          <a href={recorded.url} target="_blank" rel="noreferrer">
+            {r.source} #{fmt(r.ledger)} <ArrowUpRight size={13} />
+          </a>
+        ) : (
+          <span>
+            {r.source}
+            {r.ledger && ' · #' + fmt(r.ledger)}
+          </span>
+        )}
+      </div>
+      <div className={r !== archived ? 'result' : ''} role="status">
+        <dl>
+          <dt>HTTP 402</dt>
+          <dd>{r.quote ? 'PAYMENT-REQUIRED · ' + r.quote : 'N/A'}</dd>
+          <dt>P-256 signature</dt>
+          <dd>
+            {r.signature ? (
+              <>
+                <span className="ok">
+                  <CircleCheck size={14} />
+                  Verified
+                </span>
+                {isReceipt ? 'Registered key' : 'Temporary key'}
+              </>
+            ) : (
+              'Unverified'
+            )}
+          </dd>
+          <dt>{r.source === 'Local simulation' ? 'Local policy' : r.quote ? 'Soroban host' : 'Request'}</dt>
+          <dd>
+            <Status result={r} />
+          </dd>
+        </dl>
+        {r.note && <p>{r.note}</p>}
+        {r.detail && <pre>{r.detail}</pre>}
+        <div className="diagnostics">
+          <Costs result={r} />
+          {r.signature && <Signature key={r.signature} value={r.signature} />}
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -106,7 +212,7 @@ export function Workbench({ agents, vault, ledger }: Data) {
   const [scenario, setScenario] = useState(0)
   const [form, setForm] = useState(presets(0))
   const [live, setLive] = useState(false)
-  const [result, setResult] = useState<Verdict>()
+  const [result, setResult] = useState<Trace | undefined>(archived)
   const [busy, setBusy] = useState(false)
   const agent = agents[scenario === 4 ? 1 : 0]
   const receipt =
@@ -114,7 +220,7 @@ export function Workbench({ agents, vault, ledger }: Data) {
   function choose(i: number, rpc = live) {
     setLive(rpc)
     setScenario(i)
-    setResult(undefined)
+    setResult(i === 0 ? archived : undefined)
     setForm({ ...presets(i), ...(rpc && i === 0 ? { nonce: '1' } : {}) })
   }
   function field(name: keyof typeof form, value: string) {
@@ -124,6 +230,9 @@ export function Workbench({ agents, vault, ledger }: Data) {
   async function run() {
     setBusy(true)
     setResult(undefined)
+    const source = receipt ? 'Live receipt' : live ? 'Live RPC' : 'Local simulation'
+    let signature: string | undefined
+    let quote: string | undefined
     try {
       if (!/^\d{1,20}$/.test(form.nonce)) throw new Error('Enter an unsigned 64-bit receipt nonce')
       new Address(form.merchant)
@@ -135,10 +244,9 @@ export function Workbench({ agents, vault, ledger }: Data) {
         nonce: BigInt(form.nonce),
         deadline: ledger + 120,
       }
+      quote = quoteLabel(q.amount, q.nonce)
       if (receipt) {
-        const sample = proof.quotes[0]
         q.deadline = sample.deadline
-        const recorded = proof.transactions.find((t) => t.hash === sample.response.transaction)!
         const chain = await view<{
           receipt_id: Uint8Array
           amount: bigint
@@ -155,15 +263,13 @@ export function Workbench({ agents, vault, ledger }: Data) {
         )
           throw new Error('Receipt verification failed')
         setResult({
+          ...archived,
+          source,
+          ledger: chain.settled_ledger,
           ok: true,
-          title: 'Confirmed · 1.50 XLM received',
+          title: 'Confirmed · get_receipt',
           signature: sample.signature,
-          note:
-            'Live get_receipt matched the signed payment at #' +
-            fmt(chain.settled_ledger) +
-            '. Costs below are from that transaction.',
-          cpu: recorded.cpu,
-          memory: recorded.memory,
+          note: 'Live receipt matched. CPU and memory are from the confirmed payment.',
         })
         return
       }
@@ -174,6 +280,7 @@ export function Workbench({ agents, vault, ledger }: Data) {
         sig = signSession(msg, pair.secretKey)
       pair.secretKey.fill(0)
       if (!verifySession(sig, msg, pair.publicKey)) throw new Error('Signature verification failed')
+      signature = hex(sig)
       if (!live) {
         const code = policyCode(
           agent,
@@ -183,30 +290,37 @@ export function Workbench({ agents, vault, ledger }: Data) {
           vault.balance,
         )
         setResult({
+          source,
+          ledger,
+          quote,
+          signature,
           ok: !code,
           title: code ? 'Rejected · ' + errors[code] + ' #' + code : 'Accepted · Policy checks passed',
-          note: 'Local policy simulation · P-256 signature verified with a temporary session key. No funds moved.',
-          signature: hex(sig),
+          note: 'Local check only. No Soroban call or transfer.',
         })
       } else {
         const r = parseSimulation(await simulate(id, 'settle_x402', settlementArgs(q, sig)))
         setResult({
+          source,
+          ledger: r.ledger,
+          quote,
+          signature,
           ok: r.accepted,
           title: (r.accepted ? '' : 'Rejected · ') + r.status + (r.code ? ' #' + r.code : ''),
-          note:
-            'Live settle_x402 at #' +
-            fmt(r.ledger) +
-            '. ' +
-            (r.status.includes('Crypto') ? 'The browser key is not registered. ' : '') +
-            (r.memory === null ? 'N/A means the RPC omitted measured usage.' : 'No transaction submitted.'),
+          detail: r.detail,
+          note: r.status.includes('Crypto')
+            ? 'The temporary key is not registered.'
+            : 'No transaction submitted.',
           cpu: r.cpu,
           memory: r.memory,
           budget: r.instructionBudget,
-          signature: hex(sig),
         })
       }
     } catch (e) {
       setResult({
+        source,
+        signature,
+        quote,
         ok: false,
         title: 'Could not complete check',
         note: e instanceof Error ? e.message : 'Try again',
@@ -218,12 +332,9 @@ export function Workbench({ agents, vault, ledger }: Data) {
   return (
     <section className="panel work" id="workbench">
       <div className="panel-title">
-        <h2>
-          <SquareTerminal />
-          x402 Workbench
-        </h2>
-        <div className="switch">
-          {['Local', 'Live RPC'].map((s, i) => (
+        <h2>x402 Settlement &amp; Policy Console</h2>
+        <div className="switch" role="group" aria-label="Execution mode">
+          {['Local Simulation', 'Live Testnet RPC'].map((s, i) => (
             <button key={s} disabled={busy} aria-pressed={!!i === live} onClick={() => choose(scenario, !!i)}>
               {s}
             </button>
@@ -231,6 +342,15 @@ export function Workbench({ agents, vault, ledger }: Data) {
         </div>
       </div>
       <fieldset disabled={busy}>
+        <div className="request">
+          <code>
+            <b>GET</b> {path}
+          </code>
+          <span>
+            <UserRound size={14} />
+            {agent.label}
+          </span>
+        </div>
         <div className="inputs">
           <label className="scenario">
             Scenario
@@ -270,14 +390,6 @@ export function Workbench({ agents, vault, ledger }: Data) {
             />
           </label>
         </div>
-        <div className="request">
-          <span>
-            <Send size={14} />
-            {agent.label}
-          </span>
-          <span>GET</span>
-          <code>{path}</code>
-        </div>
         {live && (
           <p className="mode-note">
             {receipt
@@ -286,8 +398,8 @@ export function Workbench({ agents, vault, ledger }: Data) {
           </p>
         )}
         <div className="actions">
-          <button className="primary" onClick={run}>
-            {live ? <Satellite size={17} /> : <Play size={16} fill="currentColor" />}
+          <button className="btn primary" onClick={run}>
+            {live ? <Radio size={16} /> : <Play size={13} fill="currentColor" />}
             {busy
               ? 'Checking…'
               : receipt
@@ -296,24 +408,28 @@ export function Workbench({ agents, vault, ledger }: Data) {
                   ? 'Simulate via RPC'
                   : 'Run simulation'}
           </button>
-          <button className="reset" onClick={() => choose(0)}>
+          <button className="btn reset" onClick={() => choose(0)}>
             <RotateCcw size={15} />
             Reset
           </button>
         </div>
       </fieldset>
-      {result && <Result result={result} />}
+      <TracePanel result={result} busy={busy} />
     </section>
   )
 }
 
-export function Lab({ nonce }: { nonce: bigint }) {
+const approval = proof.approvals.find((a) => a.method === 'freeze_agent')!
+export function Guardian({ nonce }: { nonce: bigint }) {
   const [sample, setSample] = useState<{ pk: Uint8Array; sig: Uint8Array; msg: Uint8Array }>()
   const [result, setResult] = useState<Verdict>()
   const [busy, setBusy] = useState(false)
+  const log = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (result) log.current?.scrollIntoView({ block: 'nearest' })
+  }, [result])
   const agent = hashText('agent-alpha')
   function verifyFreeze() {
-    const approval = proof.approvals.find((a) => a.method === 'freeze_agent')!
     const tx = proof.transactions.find((t) => t.hash === approval.hash)!
     const msg = freezePayload(id, BigInt(approval.policyNonce), unhex(approval.agentId))
     const ok = verifyGuardian(unhex(approval.signature), msg, unhex(proof.vault.pq_pubkey))
@@ -321,12 +437,7 @@ export function Lab({ nonce }: { nonce: bigint }) {
     setResult({
       ok,
       title: ok ? 'Beta freeze verified' : 'Invalid guardian signature',
-      note:
-        'Verified the archived on-chain signature from #' +
-        fmt(tx.ledger) +
-        ' with the vault guardian key. ' +
-        tx.authEntries +
-        ' Soroban auth entries.',
+      note: 'freeze_agent · #' + fmt(tx.ledger) + ' · ' + tx.authEntries + ' Soroban auth entries',
       cpu: tx.cpu,
       memory: tx.memory,
       signature: approval.signature,
@@ -368,7 +479,7 @@ export function Lab({ nonce }: { nonce: bigint }) {
       const r = parseSimulation(await simulate(id, 'freeze_agent', [bytes(agent), bytes(sample.sig)]))
       setResult({
         ok: r.accepted,
-        title: r.status,
+        title: r.status + (r.code ? ' #' + r.code : ''),
         note:
           'Live freeze_agent at #' +
           fmt(r.ledger) +
@@ -386,58 +497,67 @@ export function Lab({ nonce }: { nonce: bigint }) {
   return (
     <section className="panel lab" id="lab">
       <div className="panel-title">
-        <h2>
-          <ShieldCheck />
-          PQ Signature Lab
-        </h2>
-        <span className="standard">FIPS 204</span>
+        <h2>Post-Quantum Guardian</h2>
+        <span className="meta">ML-DSA-44 · FIPS 204</span>
       </div>
-      <div className="lab-art">
-        <Surface />
-        <strong>ML-DSA-44</strong>
-        <span>Post-quantum guardian</span>
-      </div>
-      <div className="sizes">
-        <span>
-          <KeyRound />
-          Public key <b>1,312 B</b>
-        </span>
-        <span>
-          <Fingerprint />
-          Signature <b>2,420 B</b>
-        </span>
-      </div>
-      <p className="intro">
-        Sign a freeze request with a temporary key or{' '}
-        <button className="text-action" onClick={verifyFreeze} disabled={busy}>
-          verify beta’s on-chain freeze
+      <dl className="sizes">
+        <div>
+          <dt title="Public key">PK</dt>
+          <dd>{fmt(proof.vault.pq_pubkey.length / 2)} B</dd>
+        </div>
+        <div>
+          <dt title="Signature">SIG</dt>
+          <dd>{fmt(approval.signature.length / 2)} B</dd>
+        </div>
+        <div>
+          <dt title="Context">CTX</dt>
+          <dd>{new TextDecoder().decode(context)}</dd>
+        </div>
+      </dl>
+      <div className="guardian-actions">
+        <button className="btn" onClick={verifyFreeze} disabled={busy}>
+          <ShieldCheck size={16} />
+          Verify beta’s on-chain freeze
         </button>
-        .
-      </p>
-      <button className="gold-btn" onClick={generate} disabled={busy}>
-        <KeyRound size={17} />
-        {sample ? 'Generate new signature' : 'Generate & verify signature'}
-      </button>
-      {sample && (
-        <>
-          <div className="secondary">
-            <button disabled={busy} onClick={tamper}>
-              <ShieldX size={15} />
-              Tamper
-            </button>
-            <button disabled={busy} onClick={probe}>
-              <Satellite size={15} />
-              {busy ? 'Checking…' : 'Probe kill-switch'}
-            </button>
+        <button className="btn" onClick={generate} disabled={busy}>
+          <KeyRound size={16} />
+          Generate &amp; test temporary signature
+        </button>
+        {sample && (
+          <>
+            <div className="secondary">
+              <button className="btn" disabled={busy} onClick={tamper}>
+                <ShieldX size={15} />
+                Tamper
+              </button>
+              <button className="btn" disabled={busy} onClick={probe}>
+                <Radio size={15} />
+                {busy ? 'Checking…' : 'Probe kill-switch'}
+              </button>
+            </div>
+            <details>
+              <summary>Public key &amp; signature</summary>
+              <code tabIndex={0}>{hex(sample.pk)}</code>
+              <code tabIndex={0}>{hex(sample.sig)}</code>
+            </details>
+          </>
+        )}
+      </div>
+      <div className="log" ref={log} role="status">
+        {result ? (
+          <div className="result">
+            <Status result={result} />
+            <p>{result.note}</p>
+            {result.cpu !== undefined && <Costs result={result} />}
+            {result.signature && <Signature value={result.signature} />}
           </div>
-          <details>
-            <summary>Public key & signature</summary>
-            <code>{hex(sample.pk)}</code>
-            <code>{hex(sample.sig)}</code>
-          </details>
-        </>
-      )}
-      {result && <Result result={result} />}
+        ) : (
+          <>
+            <Terminal size={16} />
+            Ready to verify · policy nonce {String(nonce)}
+          </>
+        )}
+      </div>
     </section>
   )
 }

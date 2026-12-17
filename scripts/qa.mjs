@@ -35,7 +35,7 @@ try {
     })
     page.on('requestfailed', (r) => console.log('Request failed', r.url(), r.failure()?.errorText))
     await page.goto(url)
-    await page.waitForTimeout(1200)
+    await page.evaluate(() => document.fonts.ready)
     const shot = async (name) => {
       await page.evaluate(() => window.scrollTo(0, 0))
       if (name === 'dashboard') await page.screenshot({ path: out + '/' + width + 'x' + height + '.png' })
@@ -46,25 +46,38 @@ try {
     }
     console.log(width, issues)
     await shot('initial')
-    if (process.argv.includes('--quick')) continue
+    if (process.argv.includes('--quick')) {
+      assert.deepEqual(issues, [])
+      await page.close()
+      continue
+    }
     await page.getByRole('heading', { name: 'Treasury overview' }).waitFor({ timeout: 6000 })
     await page.locator('.telemetry .ok, .banner').first().waitFor({ timeout: 28000 })
+    const refresh = page.getByRole('button', { name: 'Refresh ledger' })
+    for (let attempt = 0; attempt < 2 && (await page.locator('.banner').count()); attempt++) {
+      await refresh.click()
+      await page.locator('.telemetry button:enabled').waitFor()
+    }
+    await page.locator('.telemetry .ok').waitFor({ timeout: 25000 })
     item.network = await page.locator('.telemetry').innerText()
     console.log(item.network)
     await shot('dashboard')
-    assert.match(item.network, /Live RPC/)
+    assert.match(item.network, /Testnet[\s\S]+Protocol \d+[\s\S]+#[\d,]+/)
+    assert.match(await page.locator('.trace').innerText(), /Recorded receipt/)
+    assert.match(await page.locator('.trace').innerText(), /Verified/)
+    assert.equal(await page.locator('.agent .current').count(), 2)
     const result = page.locator('.work .result')
     const scenario = page.locator('select')
     const run = page.locator('button.primary')
     const expected = [
       'Policy checks passed',
-      'PerTxCapExceeded',
-      'ReceiptReplayed',
-      'UnauthorizedMerchant',
-      'AgentFrozen',
+      'PerTxCapExceeded #10',
+      'ReceiptReplayed #12',
+      'UnauthorizedMerchant #8',
+      'AgentFrozen #7',
     ]
     for (const live of [false, true]) {
-      if (live) await page.getByRole('button', { name: 'Live RPC' }).click()
+      if (live) await page.getByRole('button', { name: 'Live Testnet RPC' }).click()
       for (const i of [0, 1, 2, 3, 4]) {
         await scenario.selectOption(String(i))
         const target = live && i === 0 ? 'Confirmed' : expected[i]
@@ -74,32 +87,42 @@ try {
           if ((await result.innerText()).includes(target)) break
         }
         const actual = await result.innerText()
-        console.log(width, live, i, actual.slice(0, 65))
+        const verdict = await result.locator('dd:last-child').innerText()
+        console.log(width, live, i, verdict)
         assert.ok(actual.includes(target), actual)
-        item[(live ? 'live' : 'local') + i] = actual.split('\n')[0]
+        item[(live ? 'live' : 'local') + i] = verdict
+        assert.match(actual, /Verified/)
+        if (!live) assert.match(actual, /CPU instructions\s+N\/A/)
         if (live && i === 1) await shot('attack')
       }
     }
-    await page.getByRole('button', { name: 'Local', exact: true }).click()
+    await page.getByRole('button', { name: 'Local Simulation', exact: true }).click()
     await page.getByRole('button', { name: 'Reset' }).click()
     await page.getByLabel('Amount in XLM').fill('0.0000001')
     await page.getByLabel('Receipt nonce').fill('123')
     await run.click()
     assert.match(await result.innerText(), /Policy checks passed/)
     const lab = page.locator('.lab .result')
-    await page.locator('.text-action').click()
+    await page.getByRole('button', { name: /Verify beta/ }).click()
     assert.match(await lab.innerText(), /Beta freeze verified/)
-    await page.locator('.lab .gold-btn').click()
+    await page.getByRole('button', { name: 'Generate & test temporary signature' }).click()
     assert.match(await lab.innerText(), /signature verified/)
     await page.getByRole('button', { name: 'Tamper' }).click()
     assert.match(await lab.innerText(), /rejected/)
-    await page.getByRole('button', { name: 'Probe kill-switch' }).click()
-    await page.getByRole('button', { name: 'Probe kill-switch' }).waitFor()
+    const probe = page.getByRole('button', { name: 'Probe kill-switch' })
+    await probe.click()
+    await probe.waitFor()
     item.freeze = await lab.innerText()
     console.log(item.freeze)
     assert.match(item.freeze, /Crypto/)
     await page.locator('.agent-row').first().click()
-    await page.locator('.ledger-row button').first().click()
+    const operation = page.locator('.ledger-row button')
+    await operation.nth(1).click()
+    const json = page.locator('.drawer pre')
+    assert.equal(JSON.parse(await json.innerText()).quote.signature.length, 64 * 2)
+    await operation.first().click()
+    assert.equal(JSON.parse(await json.innerText()).approval.signature.length, 2420 * 2)
+    assert.equal(await page.locator('a[download="testnet-deployment.json"]').count(), 1)
     assert.equal(await page.locator('a.hash').count(), 9)
     await shot('interactive')
     await page.getByRole('button', { name: 'Connect wallet' }).click()

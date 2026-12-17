@@ -19,11 +19,11 @@ npm run dev
 
 Open the local URL printed by Vite. No wallet is needed. The page polls the [Stellar Testnet RPC](https://soroban-testnet.stellar.org) for protocol, ledger, SAC balance and both policies. If reads fail, **Verified Snapshot** shows the recorded ledger and balances.
 
-For a single-file preview, run `npm run portable` and open `web/dist/OrbitVault.html` in Chrome. Fonts, scripts, artwork and public proof are embedded. Live RPC reads still need an internet connection.
+For a single-file preview, run `npm run portable` and open `web/dist/OrbitVault.html` in Chrome. Fonts, scripts, the logo and public proof are embedded. Live RPC reads still need an internet connection.
 
-1. Open **x402 Workbench** and run the local payment. Change the amount, nonce or merchant to exercise the policy. The browser signs with a temporary session key, verifies the signature and runs the local policy calculation.
-2. Switch to **Live RPC**. Verify the original 1.5 XLM receipt against its on-chain digest. Select an attack and simulate it. The contract checks policy before signature verification, so these probes need no registered secret. Custom policy-compliant payments reach signature verification and fail with a temporary key.
-3. In **PQ Signature Lab**, verify beta’s actual freeze, generate a new guardian signature, flip a byte and probe the kill-switch. A temporary guardian produces a valid local signature but the vault rejects it with `Crypto, InvalidInput`. Every browser RPC call is read-only. Freighter can display a connected address.
+1. Open **x402 Console**. The initial trace shows the first recorded receipt. Choose **Run simulation** to check a new quote. Change the amount, nonce or merchant to exercise the policy. The browser signs with a temporary session key, verifies the signature and runs the local policy calculation.
+2. Switch to **Live Testnet RPC**. Verify the original 1.5 XLM receipt against its on-chain digest. Select an attack and simulate it. The contract checks policy before signature verification, so these probes need no registered secret. Custom policy-compliant payments reach signature verification and fail with a temporary key.
+3. In **PQ Guardian**, verify beta’s actual freeze, generate a new guardian signature, flip a byte and probe the kill-switch. A temporary guardian produces a valid local signature but the vault rejects it with `Crypto, InvalidInput`. Every browser RPC call is read-only. Freighter can display a connected address.
 4. Expand a **Proof Ledger** row for details. Download the JSON for the complete receipts, signatures, public keys and rejection traces. CPU instructions and memory bytes come from confirmed transaction diagnostics. When a simulation omits actual usage, the UI shows N/A and labels any instruction budget separately.
 
 ## Live proof

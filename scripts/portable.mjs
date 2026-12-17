@@ -31,6 +31,6 @@ const html = readFileSync('web/index.html', 'utf8')
     () => '<script type="module">' + js[0].code.replaceAll('</script', '<\\/script') + '</script>',
   )
   .replace('</head>', () => '<style>' + css + '</style></head>')
-  .replaceAll('/orbit.svg', logo)
+  .replaceAll('./orbit.svg', logo)
 mkdirSync(dir, { recursive: true })
 writeFileSync(join(dir, 'OrbitVault.html'), html)

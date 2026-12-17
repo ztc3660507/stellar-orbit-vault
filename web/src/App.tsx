@@ -1,45 +1,26 @@
 import { useEffect, useState, useRef, useCallback, type ReactNode } from 'react'
-import {
-  Wallet,
-  Check,
-  ArrowUpRight,
-  Copy,
-  LayoutDashboard,
-  SquareTerminal,
-  ShieldCheck,
-  ListTree,
-  Radio,
-  RefreshCw,
-  Layers,
-  Bot,
-  Snowflake,
-  Activity,
-  ArrowLeftRight,
-  ChevronDown,
-  FileJson,
-  CircleCheck,
-  X,
-  ExternalLink,
-  Box,
-} from 'lucide-react'
+import { Wallet, ArrowUpRight, Copy, RefreshCw, ChevronDown, X } from 'lucide-react'
 import { network, state, EXPLORER } from './lib/stellar-rpc'
-import { xlm, type Agent } from './lib/policy'
+import { hex } from './lib/crypto'
+import { xlm, type Agent, type Vault } from './lib/policy'
 import { proof, snapshot, id, fmt, short } from './model'
-import { Orbit } from './Orbit'
-import { Workbench, Lab } from './Workbench'
+import { Workbench, Guardian } from './Workbench'
+import { Ledger } from './Ledger'
 
 const links = [
-  ['overview', 'Overview', LayoutDashboard],
-  ['workbench', 'x402 Workbench', SquareTerminal],
-  ['lab', 'PQ Lab', ShieldCheck],
-  ['ledger', 'Proof Ledger', ListTree],
+  ['overview', 'Overview'],
+  ['workbench', 'x402 Console'],
+  ['lab', 'PQ Guardian'],
+  ['ledger', 'Proof Ledger'],
 ] as const
-function Header() {
+
+function Header({ children }: { children: ReactNode }) {
   const [active, setActive] = useState(location.hash.slice(1) || 'overview')
   const [wallet, setWallet] = useState('')
   const [notice, setNotice] = useState('')
   const [waiting, setWaiting] = useState(false)
   async function connect() {
+    setNotice('')
     if (wallet) {
       setWallet('')
       return
@@ -73,41 +54,30 @@ function Header() {
     <header>
       <div className="wrap header-inner">
         <a className="brand" href="#overview">
-          <img width="40" height="40" alt="" src="/orbit.svg" />
+          <img width="18" height="18" alt="" src="./orbit.svg" />
           OrbitVault
         </a>
-        <nav>
-          {links.map(([key, label, Icon]) => (
-            <a
-              key={key}
-              href={'#' + key}
-              aria-current={key === active ? 'location' : undefined}
-              onClick={() => setActive(key)}
-            >
-              <Icon size={16} />
+        <nav aria-label="Treasury">
+          {links.map(([key, label]) => (
+            <a key={key} href={'#' + key} aria-current={key === active ? 'location' : undefined}>
               {label}
             </a>
           ))}
         </nav>
-        <div className="network">
-          <i className="dot" />
-          <span>
-            <span className="network-name">Stellar </span>Testnet
-          </span>
-        </div>
+        {children}
         <button
-          className="wallet"
+          className="btn wallet"
           disabled={waiting}
           onClick={connect}
           title={wallet ? 'Disconnect from this page' : 'Connect Freighter'}
         >
           <Wallet size={16} />
-          {waiting ? 'Checking…' : wallet ? short(wallet, 4) : 'Connect wallet'}
+          {waiting ? 'Checking…' : wallet ? <code>{short(wallet, 4)}</code> : 'Connect wallet'}
         </button>
         {notice && (
           <div className="notice" role="status">
             {notice}
-            <button aria-label="Dismiss" onClick={() => setNotice('')}>
+            <button className="icon-btn" aria-label="Dismiss" onClick={() => setNotice('')}>
               <X size={16} />
             </button>
           </div>
@@ -117,11 +87,11 @@ function Header() {
   )
 }
 
-function CopyId({ value }: { value: string }) {
+function CopyId() {
   const [status, set] = useState('')
   async function copy() {
     try {
-      await navigator.clipboard.writeText(value)
+      await navigator.clipboard.writeText(id)
       set('Copied')
     } catch {
       set('Copy blocked')
@@ -129,171 +99,147 @@ function CopyId({ value }: { value: string }) {
     setTimeout(() => set(''), 1800)
   }
   return (
-    <button className="icon-btn" aria-label="Copy contract ID" onClick={copy}>
-      {status ? (
-        <>
-          <Check size={15} />
-          <small>{status}</small>
-        </>
-      ) : (
-        <Copy size={15} />
-      )}
+    <button className="icon-btn copy" aria-label="Copy contract ID" title="Copy contract ID" onClick={copy}>
+      <Copy size={15} />
+      {status && <span role="status">{status}</span>}
     </button>
   )
 }
-function Stellar() {
+
+const deposited = proof.transactions.reduce(
+  (total, tx) => (tx.step === 'deposit' && tx.amount ? total + BigInt(tx.amount) : total),
+  0n,
+)
+
+function Overview({ vault }: { vault: Vault }) {
   return (
-    <svg
-      viewBox="0 0 32 32"
-      width="22"
-      height="22"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.6"
-      aria-hidden
-    >
-      <path d="M5 16A11 11 0 0 1 23 7.5M27 16A11 11 0 0 1 9 24.5M1 19 31 4M1 28 31 13" />
-    </svg>
+    <dl className="panel metrics">
+      <div>
+        <dt>Vault Balance</dt>
+        <dd className="amount">
+          {xlm(vault.balance, 2)} <small>XLM</small>
+        </dd>
+        <dd className="sub">
+          {xlm(deposited, 2)} deposited · SAC<span className="asset-type"> native</span>
+        </dd>
+      </div>
+      <div>
+        <dt>x402 Settled</dt>
+        <dd className="amount">
+          {xlm(vault.total_settled, 2)} <small>XLM</small>
+        </dd>
+        <dd className="sub">{proof.quotes.length} confirmed receipts</dd>
+      </div>
+      <div>
+        <dt>Agent Roster</dt>
+        <dd className="roster">
+          <span>
+            <b>{vault.active_agents}</b> Active
+          </span>
+          <span className="slash">/</span>
+          <span>
+            <b>{vault.frozen_agents}</b> Frozen
+          </span>
+        </dd>
+        <dd className="sub">P-256 scoped keys</dd>
+      </div>
+      <div>
+        <dt>Contract</dt>
+        <dd className="contract">
+          <a href={proof.contractUrl} title={id} target="_blank" rel="noreferrer">
+            {short(id, 7)}
+          </a>
+          <CopyId />
+        </dd>
+        <dd className="sub">
+          <a href={proof.contractUrl} target="_blank" rel="noreferrer">
+            Stellar Expert <ArrowUpRight size={14} />
+          </a>
+        </dd>
+      </div>
+    </dl>
   )
 }
-function Robot({ frozen }: { frozen: boolean }) {
-  return (
-    <span className={'robot ' + (frozen ? 'amber' : 'cyan')}>
-      <Bot size={21} />
-    </span>
-  )
-}
-function Agents({ agents }: { agents: Agent[] }) {
+
+function Agents({ agents, live }: { agents: Agent[]; live: boolean }) {
   const [open, setOpen] = useState('')
   return (
     <section className="panel agents">
       <div className="panel-title">
-        <h2>
-          <Bot />
-          Agent policies
-        </h2>
-        <span className="muted small mono">P-256</span>
+        <h2>Agent Policies</h2>
+        <span className="meta">
+          {agents.every((a) => a.window_ledgers === agents[0].window_ledgers)
+            ? fmt(agents[0].window_ledgers) + '-ledger window'
+            : 'Rolling spend'}
+        </span>
       </div>
-      {agents.map((a, i) => (
-        <div className={'agent ' + (a.frozen ? 'amber' : 'cyan')} key={a.label}>
-          <button
-            className="agent-row"
-            aria-expanded={open === a.label}
-            onClick={() => setOpen(open === a.label ? '' : a.label)}
-          >
-            <Robot frozen={a.frozen} />
-            <strong>{a.label}</strong>
-            <span className="status">
-              {a.frozen ? <Snowflake size={13} /> : <i className="dot" />}
-              {a.frozen ? 'Frozen' : 'Active'}
-            </span>
-            <ChevronDown size={16} />
-          </button>
-          <div className="limits">
-            <span>
-              Per tx <b>{xlm(a.max_per_tx)} XLM</b>
-            </span>
-            <span>
-              Window{' '}
-              <b>
-                {xlm(a.window_spent)} / {xlm(a.max_per_window)} XLM
-              </b>
-            </span>
-          </div>
-          <div className="meter">
-            <div style={{ width: Math.min(100, Number((100n * a.window_spent) / a.max_per_window)) + '%' }} />
-          </div>
-          {open === a.label && (
-            <dl className="extra">
-              <dt>Rolling window</dt>
-              <dd>{a.window_ledgers} ledgers</dd>
-              <dt>Merchant</dt>
-              <dd>
-                <a href={EXPLORER + 'account/' + a.allowed_merchant} target="_blank" rel="noreferrer">
-                  {short(a.allowed_merchant)} ↗
-                </a>
-              </dd>
-              <dt>Agent ID</dt>
-              <dd title={proof.agents[i].agentId}>{short(proof.agents[i].agentId, 8)}</dd>
-              <dt>Session key</dt>
-              <dd title={proof.agents[i].agent_pk}>{short(proof.agents[i].agent_pk, 8)}</dd>
-            </dl>
-          )}
-        </div>
-      ))}
-    </section>
-  )
-}
-function Metric({ children, title, value }: { children: ReactNode; title: string; value: ReactNode }) {
-  return (
-    <div>
-      <span>
-        {children}
-        {title}
-      </span>
-      <strong>{value}</strong>
-    </div>
-  )
-}
-function Ledger() {
-  const [expanded, setExpanded] = useState('')
-  const download = 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(proof, null, 2))
-  return (
-    <section className="panel ledger" id="ledger">
-      <div className="panel-title">
-        <h2>
-          <ListTree />
-          On-chain proof ledger
-        </h2>
-        <a className="download" href={download} download="testnet-deployment.json">
-          <FileJson size={15} />
-          Proof JSON
-        </a>
-      </div>
-      <div className="ledger-row labels">
-        <span>Operation</span>
-        <span>Ledger</span>
-        <span>Transaction hash</span>
-        <span>CPU instructions</span>
-        <span>Memory bytes</span>
-        <span>Result</span>
-      </div>
-      {[...proof.transactions].reverse().map((tx) => {
-        const [step, target] = tx.step.split(' / ')
-        const amount = 'amount' in tx && tx.amount ? xlm(BigInt(tx.amount)) + ' XLM' : ''
-        const open = expanded === tx.hash
+      {agents.map((a, i) => {
+        const recorded = snapshot.agents[i]
+        const expanded = open === a.label
         return (
-          <div key={tx.hash} className="entry">
-            <div className="ledger-row">
-              <button aria-expanded={open} onClick={() => setExpanded(open ? '' : tx.hash)}>
-                <ChevronDown size={14} />
-                {step}
-                {amount && <small>{amount}</small>}
-              </button>
-              <span>#{fmt(tx.ledger)}</span>
-              <a className="hash" href={tx.url} target="_blank" rel="noreferrer" title={tx.hash}>
-                {short(tx.hash, 8)}
-                <ArrowUpRight size={15} />
-              </a>
-              <span>{fmt(tx.cpu)}</span>
-              <span>{fmt(tx.memory)}</span>
-              <span className="ok">
-                <CircleCheck size={14} />
-                Success
+          <div className="agent" key={a.label}>
+            <button
+              className="agent-row"
+              aria-expanded={expanded}
+              onClick={() => setOpen(expanded ? '' : a.label)}
+            >
+              <strong>{a.label}</strong>
+              <span className={a.frozen ? 'status warn' : 'status ok'}>
+                <i className="dot" />
+                {a.frozen ? 'Frozen' : 'Active'}
               </span>
+              <span className="cap">{xlm(a.max_per_tx)} XLM / tx</span>
+              <ChevronDown className="chevron" size={16} />
+            </button>
+            <div className="usage">
+              <span title={'Recorded at ledger #' + fmt(proof.ledger)}>Recorded</span>
+              <span className="meter">
+                <span
+                  style={{
+                    width:
+                      Math.min(100, (Number(recorded.window_spent) / Number(recorded.max_per_window)) * 100) +
+                      '%',
+                  }}
+                />
+              </span>
+              <code>
+                {xlm(recorded.window_spent)} / {xlm(recorded.max_per_window)} XLM
+              </code>
+              {live && (
+                <span className="current">
+                  Live{' '}
+                  <code>
+                    {xlm(a.window_spent)} / {xlm(a.max_per_window)} XLM
+                  </code>
+                </span>
+              )}
             </div>
-            {open && (
-              <div className="trace">
-                <b>{target || step}</b> · {new Date(Number(tx.createdAt) * 1000).toUTCString()}
-                <p>
-                  {tx.authEntries} Soroban auth entries · {fmt(tx.cpu)} CPU instructions · {fmt(tx.memory)}{' '}
-                  memory bytes
-                </p>
-                <a href={tx.url} target="_blank" rel="noreferrer">
-                  {tx.hash}
-                </a>
-                {'receiptId' in tx && <p>Receipt {tx.receiptId}</p>}
-              </div>
+            {expanded && (
+              <dl className="extra">
+                <dt>Rolling window</dt>
+                <dd>{fmt(a.window_ledgers)} ledgers</dd>
+                <dt>Proof ledger</dt>
+                <dd>#{fmt(proof.ledger)}</dd>
+                <dt>Total settled</dt>
+                <dd>{xlm(a.total_settled, 2)} XLM</dd>
+                <dt>Merchant</dt>
+                <dd>
+                  <a
+                    href={EXPLORER + 'account/' + a.allowed_merchant}
+                    title={a.allowed_merchant}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {short(a.allowed_merchant)} <ArrowUpRight size={13} />
+                  </a>
+                </dd>
+                <dt>Agent ID</dt>
+                <dd title={proof.agents[i].agentId}>{short(proof.agents[i].agentId, 8)}</dd>
+                <dt>Session key</dt>
+                <dd title={a.agent_pk && hex(a.agent_pk)}>
+                  {a.agent_pk ? short(hex(a.agent_pk), 8) : 'N/A'}
+                </dd>
+              </dl>
             )}
           </div>
         )
@@ -301,6 +247,7 @@ function Ledger() {
     </section>
   )
 }
+
 export default function App() {
   const [net, setNet] = useState({ protocol: proof.protocol, ledger: proof.ledger })
   const [data, setData] = useState(snapshot)
@@ -313,8 +260,8 @@ export default function App() {
     setRefreshing(true)
     try {
       const [n, s] = await Promise.allSettled([network(), state(id)])
-      if (n.status === 'fulfilled') setNet(n.value)
       if (s.status !== 'fulfilled' || n.status !== 'fulfilled') throw new Error()
+      setNet(n.value)
       setData(s.value)
       setMode('live')
     } catch {
@@ -333,83 +280,40 @@ export default function App() {
     return () => clearInterval(timer)
   }, [refresh])
   const { vault, agents } = data
-  const ledger = mode === 'live' ? net.ledger : proof.ledger
+  const live = mode === 'live'
+  const { ledger, protocol } = live ? net : proof
   return (
     <div id="overview">
-      <Header />
-      <main className="wrap">
-        <div className="heading">
-          <h1>Treasury overview</h1>
-          <div className="telemetry">
-            <span className={mode === 'live' ? 'ok' : ''}>
-              <Radio size={16} />
-              {mode === 'live' ? 'Live RPC' : mode === 'sync' ? 'Syncing' : 'Snapshot'}
-            </span>
-            <span>
-              <Layers size={15} />
-              Ledger <b>#{fmt(ledger)}</b>
-            </span>
-            <span className="protocol">
-              Protocol {mode === 'live' ? net.protocol : proof.protocol}{' '}
-              {(mode === 'live' ? net.protocol : proof.protocol) === 30 && '· Bell'}
-            </span>
-            <button onClick={refresh} className="icon-btn" disabled={refreshing} aria-label="Refresh ledger">
-              <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
-            </button>
-          </div>
+      <Header>
+        <div className="telemetry">
+          <span className={live ? 'status ok' : 'status warn'} title={live ? 'Live RPC' : undefined}>
+            <i className="dot" />
+            Testnet{!live && (mode === 'sync' ? ' syncing' : ' snapshot')}
+          </span>
+          <span>
+            · Protocol {protocol}
+            {protocol === 30 && <span className="release"> (Bell)</span>} · #{fmt(ledger)}
+          </span>
+          <button onClick={refresh} className="icon-btn" disabled={refreshing} aria-label="Refresh ledger">
+            <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+          </button>
         </div>
+      </Header>
+      <main className="wrap">
+        <h1 className="sr-only">Treasury overview</h1>
         {mode === 'snapshot' && (
           <div className="banner" role="status">
-            Verified Snapshot · Live RPC unavailable. Showing confirmed state at ledger #{fmt(proof.ledger)}.
+            Verified Snapshot · Live RPC unavailable. Showing confirmed state at ledger{' '}
+            <code>#{fmt(proof.ledger)}</code>.
           </div>
         )}
+        <Overview vault={vault} />
         <div className="layout">
-          <section className="panel hero">
-            <Orbit />
-            <div className="balance-label">
-              <Stellar />
-              Vault balance
-            </div>
-            <div className="balance">
-              {xlm(vault.balance, 2)} <span>XLM</span>
-            </div>
-            <div className="contract">
-              <Box size={15} />{' '}
-              <a href={proof.contractUrl} title={id} target="_blank" rel="noreferrer">
-                {short(id, 7)}
-              </a>
-              <CopyId value={id} />
-              <a
-                aria-label="Open contract on Stellar Expert"
-                href={proof.contractUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <ExternalLink size={15} />
-              </a>
-            </div>
-            <div className="metrics">
-              <Metric
-                title="x402 settled"
-                value={
-                  <>
-                    {xlm(vault.total_settled, 2)} <small>XLM</small>
-                  </>
-                }
-              >
-                <ArrowLeftRight />
-              </Metric>
-              <Metric title="Active agents" value={vault.active_agents}>
-                <Activity />
-              </Metric>
-              <Metric title="Frozen agents" value={vault.frozen_agents}>
-                <Snowflake />
-              </Metric>
-            </div>
-          </section>
-          <Agents agents={agents} />
           <Workbench vault={vault} agents={agents} ledger={ledger} />
-          <Lab nonce={vault.policy_nonce} />
+          <div className="rail">
+            <Agents agents={agents} live={live} />
+            <Guardian nonce={vault.policy_nonce} />
+          </div>
         </div>
         <Ledger />
         <footer>
@@ -417,7 +321,7 @@ export default function App() {
             OrbitVault <ArrowUpRight size={14} />
           </a>
           <span>
-            Stellar Testnet · {proof.ownerMode} owner · {short(vault.owner, 4)}
+            Stellar Testnet · {proof.ownerMode} owner · <code>{short(vault.owner, 4)}</code>
           </span>
         </footer>
       </main>
